@@ -10,9 +10,9 @@ public class ConexaoBD {
 
     public ConexaoBD() {
         BasicDataSource basicDataSource = new BasicDataSource();
-        basicDataSource.setUrl("jdbc:mysql://localhost:3306/optikus");
+        basicDataSource.setUrl("jdbc:mysql://52.71.93.6:3306/optikus");
         basicDataSource.setUsername("root");
-        basicDataSource.setPassword("");
+        basicDataSource.setPassword("OptikusSenha");
 
         this.basicDataSource = basicDataSource;
         this.jdbcTemplate = new JdbcTemplate(basicDataSource);

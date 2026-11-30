@@ -1,59 +1,75 @@
 package school.sptech;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.concurrent.TimeUnit;
 
 public class Jitter {
 
-    private static final Pattern TEMPO =
-            Pattern.compile("(?:time|tempo)\\s*[=<]\\s*([\\d.,]+)\\s*ms", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TEMPO = Pattern.compile(
+            "(?:time|tempo)\\s*([=<])\\s*([\\d.,]+)\\s*ms",
+            Pattern.CASE_INSENSITIVE);
 
-    public static List<Double> obterLatencias(String host, int count) {
-        boolean windows = System.getProperty("os.name").toLowerCase().contains("win");
-        String param = windows ? "-n" : "-c";
-        List<Double> latencias = new ArrayList<>();
+    private static final Pattern SEM_RESPOSTA_WINDOWS = Pattern.compile(
+            "request timed out"
+                    + "|tempo limite.*(?:esgotad|excedid)"
+                    + "|(?:destination|host|network).*unreachable"
+                    + "|(?:destino|host|rede).*inacess",
+            Pattern.CASE_INSENSITIVE);
 
-        try {
-            Process p = new ProcessBuilder("ping", param, String.valueOf(count), host)
-                    .redirectErrorStream(true)
-                    .start();
+    private static final Pattern SEM_RESPOSTA_LINUX = Pattern.compile(
+            "0\\s+(?:packets\\s+)?received"
+                    + "|100(?:[.,]0+)?%\\s+packet loss"
+                    + "|destination.*unreachable",
+            Pattern.CASE_INSENSITIVE);
 
-            try (BufferedReader leitor = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-                String linha;
-                while ((linha = leitor.readLine()) != null) {
-                    Matcher m = TEMPO.matcher(linha);
-                    if (m.find()) {
-                        latencias.add(Double.parseDouble(m.group(1).replace(',', '.')));
-                    }
-                }
-            }
-            int codigoSaida = p.waitFor();
+    private static boolean isWindows() {
+        return System.getProperty("os.name")
+                .toLowerCase(Locale.ROOT)
+                .startsWith("windows");
+    }
 
-            if (!windows && codigoSaida != 0 && codigoSaida != 1) {
-                throw new IllegalStateException(
-                        "Erro no comando ping. Código: " + codigoSaida);
-            }
+    private static ProcessBuilder criarPing(String host) {
 
-            if (latencias.isEmpty() && (windows || codigoSaida == 0)) {
-                throw new IllegalStateException(
-                        "Não foi possível interpretar o resultado do ping.");
-            }
-
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Ping interrompido.", e);
-
-        } catch (java.io.IOException e) {
-            throw new IllegalStateException("Não foi possível executar o ping.", e);
+        if (isWindows()) {
+            return new ProcessBuilder(
+                    "ping", "-n", "1", "-w", "2000", host);
         }
 
-        return latencias;
+        return new ProcessBuilder(
+                "ping", "-n", "-c", "1", "-W", "2", host);
     }
+
+    private static Double extrairLatencia(String linha) {
+
+        Matcher m = TEMPO.matcher(linha);
+
+        if (!m.find()) {
+            return null;
+        }
+
+        double valor = Double.parseDouble(
+                m.group(2).replace(',', '.'));
+        if (m.group(1).equals("<")) {
+            return valor / 2.0;
+        }
+
+        return valor;
+    }
+
+    public static List<Double> obterLatencias(String host, int count) {
+        long prazoNanos = System.nanoTime()
+                + TimeUnit.SECONDS.toNanos(3L * count + 5);
+
+        return obterLatenciasAte(host, count, prazoNanos).latencias();
+    }
+
     public record ResultadoPing(int enviados, List<Double> latencias) {}
 
     public static ResultadoPing obterLatenciasAte(
@@ -62,7 +78,10 @@ public class Jitter {
         List<Double> latencias = new ArrayList<>();
         int enviados = 0;
 
+        boolean windows = isWindows();
+
         for (int i = 0; i < count; i++) {
+
             long restante = prazoNanos - System.nanoTime();
 
             if (restante <= 0) {
@@ -72,8 +91,8 @@ public class Jitter {
             Process p = null;
 
             try {
-                p = new ProcessBuilder(
-                        "ping", "-n", "-c", "1", "-W", "2", host)
+
+                p = criarPing(host)
                         .redirectErrorStream(true)
                         .start();
 
@@ -86,12 +105,8 @@ public class Jitter {
 
                 int codigo = p.exitValue();
 
-                if (codigo != 0 && codigo != 1) {
-                    throw new IllegalStateException(
-                            "Erro no ping. Código: " + codigo);
-                }
-
                 Double latencia = null;
+                boolean semResposta = false;
 
                 try (BufferedReader leitor = new BufferedReader(
                         new InputStreamReader(p.getInputStream()))) {
@@ -99,36 +114,58 @@ public class Jitter {
                     String linha;
 
                     while ((linha = leitor.readLine()) != null) {
-                        Matcher m = TEMPO.matcher(linha);
 
-                        if (m.find()) {
-                            latencia = Double.parseDouble(
-                                    m.group(1).replace(',', '.'));
-                            break;
+                        Double tempo = extrairLatencia(linha);
+
+                        if (tempo != null) {
+                            latencia = tempo;
+                        }
+
+                        if (windows) {
+
+                            if (SEM_RESPOSTA_WINDOWS.matcher(linha).find()) {
+                                semResposta = true;
+                            }
+
+                        } else {
+
+                            if (SEM_RESPOSTA_LINUX.matcher(linha).find()) {
+                                semResposta = true;
+                            }
                         }
                     }
                 }
 
-                if (codigo == 0 && latencia == null) {
-                    throw new IllegalStateException(
-                            "Resposta do ping não reconhecida.");
-                }
+                if (latencia != null && codigo == 0) {
 
-                enviados++;
-
-                if (latencia != null) {
+                    enviados++;
                     latencias.add(latencia);
+
+                } else if (latencia == null
+                        && semResposta
+                        && (codigo == 0 || codigo == 1)) {
+                    enviados++;
+
+                } else {
+                    throw new IllegalStateException(
+                            "Não foi possível interpretar o ping de "
+                                    + host + ". Código: " + codigo);
                 }
 
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Ping interrompido.", e);
 
-            } catch (java.io.IOException e) {
+                Thread.currentThread().interrupt();
+
+                throw new IllegalStateException(
+                        "Ping interrompido.", e);
+
+            } catch (IOException e) {
+
                 throw new IllegalStateException(
                         "Não foi possível executar o ping.", e);
 
             } finally {
+
                 if (p != null && p.isAlive()) {
                     p.destroyForcibly();
                 }
@@ -139,33 +176,25 @@ public class Jitter {
     }
 
     public static double calcularJitter(List<Double> latencias) {
+
         if (latencias.size() < 2) {
             return 0.0;
         }
+
         double soma = 0;
+
         for (int i = 1; i < latencias.size(); i++) {
             soma += Math.abs(latencias.get(i) - latencias.get(i - 1));
         }
+
         return soma / (latencias.size() - 1);
     }
 
     public static double media(List<Double> valores) {
-        return valores.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
-    }
 
-    public static void main(String[] args) throws InterruptedException {
-        String ipAlvo = "teste.invalid";
-        System.out.println("Monitorando latência de " + ipAlvo + "...");
-
-        for (int i = 0; i < 5; i++) {
-            List<Double> tempos = obterLatencias(ipAlvo, 10);
-            if (!tempos.isEmpty()) {
-                System.out.printf("Latência Média: %.2f ms | Jitter: %.2f ms%n",
-                        media(tempos), calcularJitter(tempos));
-            } else {
-                System.out.println("Falha ao contatar o dispositivo (possível perda total de pacotes).");
-            }
-            Thread.sleep(1000);
-        }
+        return valores.stream()
+                .mapToDouble(Double::doubleValue)
+                .average()
+                .orElse(0.0);
     }
 }

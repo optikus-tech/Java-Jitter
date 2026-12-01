@@ -388,7 +388,7 @@ public class Main {
                     s.id,
                     s.hostname,
                     MAX(CASE
-                        WHEN c.nome = 'Latência'
+                        WHEN c.nome like 'Lat%'
                         THEN c.id END) AS id_latencia,
                     MAX(CASE
                         WHEN c.nome = 'Jitter'
@@ -408,7 +408,7 @@ public class Main {
                 HAVING id_latencia IS NOT NULL
                    AND id_jitter IS NOT NULL
                    AND id_perda IS NOT NULL
-                   AND id_segundos IS NOT NULL
+                   AND id_segundos IS NOT NULL;
                 """,
                 (rs, i) -> new Servidor(
                         rs.getInt("id"),

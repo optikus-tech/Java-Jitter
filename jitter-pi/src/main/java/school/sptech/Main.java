@@ -28,6 +28,10 @@ public class Main {
     static class Janela {
         int enviados = 0;
         int perdidos = 0;
+        double somaLatencias = 0;
+        int respostas = 0;
+        double somaJitter = 0;
+        int paresJitter = 0;
     }
 
     // Um destino de ping para cada servidor simulado.
@@ -120,6 +124,9 @@ public class Main {
                 monitor.hostname(),
                 monitor.alvo());
 
+        List<Servidor> servidores = List.of();
+        boolean atualizarServidores = true;
+
         while (true) {
 
             // Fecha somente a janela deste coletor.
@@ -133,6 +140,7 @@ public class Main {
                         monitor.hostname());
 
                 janelas.clear();
+                atualizarServidores = true;
 
                 do {
                     prazoJanela += JANELA_NANOS;
@@ -142,11 +150,15 @@ public class Main {
             }
 
             // Cada coletor trabalha somente com o servidor correspondente.
-            List<Servidor> servidores = buscarServidores(jdbc).stream()
-                    .filter(s -> s.hostname().equals(monitor.hostname()))
-                    .toList();
+            if (atualizarServidores) {
+                servidores = buscarServidores(jdbc).stream()
+                        .filter(s -> s.hostname().equals(monitor.hostname()))
+                        .toList();
+                atualizarServidores = false;
+            }
 
             if (servidores.isEmpty()) {
+                atualizarServidores = true;
 
                 janelas.clear();
                 Thread.sleep(1000);
@@ -185,6 +197,7 @@ public class Main {
                         e.getMessage());
 
                 janelas.clear();
+                atualizarServidores = true;
 
                 if (Thread.currentThread().isInterrupted()) {
                     return;
@@ -265,38 +278,15 @@ public class Main {
                 janela.enviados += pingsEnviados;
                 janela.perdidos += pacotesPerdidos;
 
-                try {
+                if (latencia != null) {
+                    janela.somaLatencias += latencia * tempos.size();
+                    janela.respostas += tempos.size();
+                }
 
-                    if (latencia != null) {
-
-                        gravar(
-                                jdbc,
-                                insertCaptura,
-                                s.idLatencia(),
-                                latencia);
-                    }
-
-                    if (jitter != null) {
-
-                        gravar(
-                                jdbc,
-                                insertCaptura,
-                                s.idJitter(),
-                                jitter);
-                    }
-
-                    gravar(
-                            jdbc,
-                            insertCaptura,
-                            s.idPerda(),
-                            perdaPercentual);
-
-                } catch (Exception e) {
-
-                    System.out.println(
-                            "Erro ao gravar métricas de "
-                                    + s.hostname() + ": "
-                                    + e.getMessage());
+                if (jitter != null) {
+                    int pares = tempos.size() - 1;
+                    janela.somaJitter += jitter * pares;
+                    janela.paresJitter += pares;
                 }
             }
 
@@ -378,6 +368,30 @@ public class Main {
                                 + s.hostname() + ": "
                                 + e.getMessage());
             }
+
+            if (janela.respostas > 0) {
+                gravarMetrica(jdbc, insertCaptura, s.idLatencia(),
+                        janela.somaLatencias / janela.respostas);
+            }
+
+            if (janela.paresJitter > 0) {
+                gravarMetrica(jdbc, insertCaptura, s.idJitter(),
+                        janela.somaJitter / janela.paresJitter);
+            }
+
+            gravarMetrica(jdbc, insertCaptura, s.idPerda(),
+                    taxaPerda * 100.0);
+        }
+    }
+
+    static void gravarMetrica(
+            JdbcTemplate jdbc, SimpleJdbcInsert insert,
+            int idComponente, double valor) {
+        try {
+            gravar(jdbc, insert, idComponente, valor);
+        } catch (Exception e) {
+            System.out.println("Erro ao gravar componente "
+                    + idComponente + ": " + e.getMessage());
         }
     }
 

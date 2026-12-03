@@ -12,7 +12,7 @@ public class ConexaoBD {
         BasicDataSource basicDataSource = new BasicDataSource();
         basicDataSource.setUrl("jdbc:mysql://52.71.93.6:3306/optikus");
         basicDataSource.setUsername("root");
-        basicDataSource.setPassword("OptikusSenha");
+        basicDataSource.setPassword("8650cc04f0673eec5039bff852aeb1b0d12e493297b97636");
 //      Esta senha já foi alterada e não é mais a mesma do banco de dados.
 //      Se for utilizar este código entre em contato com o Lucas para pegar a senha atualizada.
 

@@ -36,7 +36,7 @@ public class Main {
 
     // Um destino de ping para cada servidor simulado.
     static final List<Monitor> MONITORES = List.of(
-            new Monitor("srv-optikus-nvr-02", "77.88.8.8")
+            new Monitor("srv-optikus-nvr-02", "200.160.2.3")
     );
 
     static final int FPS = 28;
